@@ -106,6 +106,7 @@ import { ExecutionPersistence } from '@/executions/execution-persistence';
 import { License } from '@/license';
 import { LoadNodesAndCredentials } from '@/load-nodes-and-credentials';
 import { NodeTypes } from '@/node-types';
+import { InstanceAiAgentBuilderAdapterService } from '@/modules/agents/instance-ai-agent-builder.adapter';
 import { DataTableRepository } from '@/modules/data-table/data-table.repository';
 import { DataTableService } from '@/modules/data-table/data-table.service';
 import { MCP_REGISTRY_PACKAGE_NAME } from '@/modules/mcp-registry/node-description-transform';
@@ -246,10 +247,14 @@ export class InstanceAiAdapterService {
 			projectId?: string;
 			/** Eval-only: restrict the credential `list()` view to these IDs. */
 			credentialIdAllowlist?: string[];
+			/** Pre-bound agent for the build-existing-agent flow. When omitted, the
+			 *  assistant can create one via the create_agent tool. */
+			agentId?: string;
 		},
 	): InstanceAiContext {
-		const { searchProxyConfig, pushRef, threadId, projectId, credentialIdAllowlist } =
+		const { searchProxyConfig, pushRef, threadId, projectId, credentialIdAllowlist, agentId } =
 			options ?? {};
+		const agentBuilderAdapter = this.getAgentBuilderAdapter();
 		return {
 			userId: user.id,
 			projectId,
@@ -265,7 +270,27 @@ export class InstanceAiAdapterService {
 			logger: this.logger,
 			nodeTypesProvider: this.nodeTypes,
 			allowSendingParameterValues: this.allowSendingParameterValues,
+			...(agentBuilderAdapter
+				? { agentBuilderService: agentBuilderAdapter.createAdapter(user, projectId) }
+				: {}),
+			...(agentBuilderAdapter && agentId && projectId
+				? { agentBuilderTarget: { agentId, projectId } }
+				: {}),
 		};
+	}
+
+	/**
+	 * Lazily resolve the agent-builder adapter. Returns null when the agents
+	 * module isn't loaded, so agent-building tools are simply absent rather than
+	 * breaking context construction. Lazy resolution also avoids a DI cycle
+	 * (the agents module type-imports from `@n8n/instance-ai`).
+	 */
+	private getAgentBuilderAdapter(): InstanceAiAgentBuilderAdapterService | null {
+		try {
+			return Container.get(InstanceAiAgentBuilderAdapterService);
+		} catch {
+			return null;
+		}
 	}
 
 	private getTemplatesService(): BuilderTemplatesServiceInstance {
